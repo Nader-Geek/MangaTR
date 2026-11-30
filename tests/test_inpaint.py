@@ -138,3 +138,40 @@ def test_router_without_a_succeeding_last_tier_fails_loudly():
     image = rng.integers(0, 256, size=(H, W, 3), dtype=np.uint8)
     with pytest.raises(RuntimeError):
         Router(list(CHEAP_TIERS)).clean(image, blob())
+
+
+def _bubble_with_wall(rows=110, cols=200):
+    image = np.full((rows, cols, 3), 245, np.uint8)
+    mask = np.zeros((rows, cols), bool)
+    mask[30:70, 40:160] = True
+    return image, mask
+
+
+def test_a_wall_beside_the_mask_does_not_stop_the_cheap_fill():
+    image, mask = _bubble_with_wall()
+    image[76:79, :] = 20  # a balloon's wall just under the lettering, on one side only
+    image[mask] = 0
+    out = FlatTier().fill(image, mask, ring_of(mask))
+    assert out is not None and (out[mask] == 245).all()
+    assert (out[76:79, :] == 20).all()  # the wall itself is untouched
+
+
+def test_a_line_running_through_the_mask_is_left_to_the_model():
+    image, mask = _bubble_with_wall()
+    image[:, 98:102] = 20  # a panel border that crosses the lettering
+    image[mask & (image[:, :, 0] != 20)] = 0
+    assert FlatTier().fill(image, mask, ring_of(mask)) is None
+    assert SmoothTier().fill(image, mask, ring_of(mask)) is None
+
+
+def test_gradient_is_painted_from_the_fitted_surface_without_a_seam():
+    rows, cols = 70, 120
+    ramp = np.linspace(120, 220, cols, dtype=np.float32)
+    image = np.repeat(np.repeat(ramp[None, :, None], rows, 0), 3, 2).astype(np.uint8)
+    truth = image.copy()
+    mask = np.zeros((rows, cols), bool)
+    mask[20:45, 30:90] = True
+    image[mask] = 0
+    out = SmoothTier().fill(image, mask, ring_of(mask))
+    assert out is not None
+    assert np.abs(out.astype(int) - truth.astype(int))[mask].max() <= 2

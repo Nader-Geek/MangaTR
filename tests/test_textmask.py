@@ -160,3 +160,18 @@ def test_text_beside_a_drawing_gets_a_mask_that_stops_at_the_drawing():
     x0, y0, mask = text_mask(img, Rect(5, 25, 290, 60))
     assert not mask[40 - y0, 240 - x0]  # the eye is not masked
     assert mask[45 - y0, 30 - x0 : 120 - x0].any()  # the lettering is
+
+
+def test_lettering_merged_with_a_drawing_keeps_its_strokes():
+    from mangatr.textmask import drop_art
+
+    ink = np.zeros((120, 300), np.uint8)
+    for i in range(6):  # six strokes of width 6, one component with the blob below
+        ink[10:60, 10 + i * 40 : 16 + i * 40] = 1
+    ink[56:60, 10:250] = 1  # a stroke joining them: one component
+    ink[60:115, 10:60] = 1  # a thick drawing hanging off the lettering
+    for i in range(6):  # separate marks, so a typical stroke can be measured
+        ink[70:110, 100 + i * 30 : 106 + i * 30] = 1
+    kept = drop_art(ink)
+    assert kept[10:50, 10:16].all()  # the strokes survive
+    assert kept[80:110, 20:50].sum() == 0  # the drawing is gone

@@ -32,6 +32,7 @@ MIN_GLOW = 10  # levels; fainter than this is the background's own texture
 LIFT = 2  # px of extra growth upward: dakuten and dots sit above the glyph body
 COLOUR_MARGIN = 0.15  # the colour distance must beat the grey one by this much to be used
 THICK = 3.0  # a mark with a part this many times thicker than the typical stroke is art
+WHOLE_SHARE = 0.25  # share of a mark that is thick for it to be dropped whole
 ART_MIN_AREA = 200  # px; smaller marks (a big full stop) are never art
 MIN_GLYPHS = 5  # fewer separate marks than this and there is no "typical stroke" to compare to
 MIN_INK = 0.01  # less ink than this share of the crop is noise
@@ -88,14 +89,21 @@ def drop_art(ink: np.ndarray) -> np.ndarray:
     if ridge.sum() < 8:
         return ink
     typical = 2 * float(np.median(dist[ridge]))
-    thickest = np.zeros(count, np.float32)
-    np.maximum.at(thickest, labels.ravel(), dist.ravel())
+    thick = (2 * dist > THICK * typical) & (ink > 0)
+    area = stats[:, cv2.CC_STAT_AREA]
+    core = np.bincount(labels[thick], minlength=count)
     art = np.zeros(count, bool)
-    art[1:] = 2 * thickest[1:] > THICK * typical
-    art[1:] &= stats[1:, cv2.CC_STAT_AREA] > ART_MIN_AREA
+    art[1:] = (core[1:] > 0) & (area[1:] > ART_MIN_AREA)
     if not art.any():
         return ink
-    return (~art[labels] & (ink > 0)).astype(np.uint8)
+    # A mostly-thick mark is a drawing and goes whole. Lettering that touches a drawing is
+    # one component with it (outlined glyphs merge): only the thick body is removed, and
+    # the strokes left standing are lettering.
+    whole = art & (core >= WHOLE_SHARE * np.maximum(area, 1))
+    body = cv2.dilate(thick.astype(np.uint8), cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2 * int(np.ceil(THICK * typical / 2)) + 3,) * 2)) > 0
+    keep = (ink > 0) & ~whole[labels] & ~(art[labels] & body)
+    return keep.astype(np.uint8)
 
 
 def _distances(crop: np.ndarray, band: int) -> list[tuple[str, np.ndarray]]:
