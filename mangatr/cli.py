@@ -51,7 +51,7 @@ def run_translate(args: argparse.Namespace) -> int:
     from .glossary import Glossary
     from .languages import get_language
     from .ocr import OcrStage
-    from .ocr_models import MangaOcr
+    from .ocr_models import build_recognizers
     from .runtime import open_session
     from .typeset import Typesetter
 
@@ -76,7 +76,9 @@ def run_translate(args: argparse.Namespace) -> int:
     )
     runner = ChapterRunner(
         Detector(open_session(str(detector_path), prefer_gpu=not args.cpu)),
-        OcrStage([MangaOcr.load(device="cpu" if args.cpu else None)], source_lang=args.source),
+        OcrStage(
+            build_recognizers(args.source, "cpu" if args.cpu else None), source_lang=args.source
+        ),
         cheap,
         model,
         translator,

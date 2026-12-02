@@ -7,7 +7,7 @@ publish: grayscale, the model's own image processor, greedy generation, then
 tidy the text. `torch` and `transformers` are imported on first use so the rest
 of the package does not need them.
 
-Korean and Chinese are not covered by this model; a recognizer for them plugs
+Korean and Chinese are read by RapidOcr below; any other recognizer plugs
 into the same `Recognizer` protocol.
 """
 
@@ -104,3 +104,80 @@ class MangaOcr:
 
             warnings.warn(f"OCR confidence unavailable ({exc}); using 0.5", stacklevel=2)
             return [0.5] * count
+
+
+class RapidOcr:
+    """Korean (or Chinese, English) lettering through RapidOCR's PP-OCRv5 models on ONNX
+    (Apache-2.0; the idea of using it for Korean comes from the old engine's backend).
+
+    Unlike manga-ocr this recognizer reads one line at a time, so the engine's own text
+    detector splits a balloon into lines first and they are joined top to bottom. Small
+    crops are padded with the background and enlarged, as the old engine did, because
+    the recognizer is trained on text a few dozen pixels tall.
+    """
+
+    PAD = 12
+    LANGS = {"ko": "KOREAN", "zh": "CH", "en": "EN"}
+
+    def __init__(self, engine: Any, lang: str = "ko"):
+        self.engine = engine
+        self.name = f"rapidocr-{lang}"
+        self.languages = frozenset({lang})
+
+    @classmethod
+    def load(cls, lang: str = "ko") -> RapidOcr:
+        if lang not in cls.LANGS:
+            raise ValueError(f"RapidOcr reads {sorted(cls.LANGS)}, not {lang!r}")
+        from rapidocr import LangRec, ModelType, OCRVersion, RapidOCR
+
+        engine = RapidOCR(
+            params={
+                "Rec.lang_type": getattr(LangRec, cls.LANGS[lang]),
+                "Rec.ocr_version": OCRVersion.PPOCRV5,
+                "Rec.model_type": ModelType.MOBILE,
+            }
+        )
+        return cls(engine, lang)
+
+    @staticmethod
+    def prepare(crop: np.ndarray, pad: int = PAD) -> np.ndarray:
+        """White-ish margin of the crop's own background colour, then x3 / x2 when small."""
+        import cv2
+
+        crop = np.ascontiguousarray(crop)
+        edge = np.concatenate([crop[0], crop[-1], crop[:, 0], crop[:, -1]])
+        colour = tuple(int(v) for v in np.median(edge, axis=0))
+        padded = cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=colour)
+        short, long = min(padded.shape[:2]), max(padded.shape[:2])
+        scale = 3 if short < 96 else 2 if long < 480 else 1
+        if scale > 1:
+            padded = cv2.resize(padded, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        return padded
+
+    def read(self, crops: Sequence[np.ndarray]) -> list[Reading]:
+        readings: list[Reading] = []
+        for crop in crops:
+            if crop.size == 0 or min(crop.shape[:2]) < 3:
+                readings.append(Reading("", 0.0))
+                continue
+            out = self.engine(self.prepare(crop))
+            texts = list(getattr(out, "txts", None) or ())
+            scores = list(getattr(out, "scores", None) or ())
+            text = " ".join(t.strip() for t in texts if t.strip())
+            confidence = float(sum(scores) / len(scores)) if scores and text else 0.0
+            readings.append(Reading(text, confidence))
+        return readings
+
+
+def build_recognizers(source: str | None, device: str | None = None) -> list[Any]:
+    """The recognizers for a chapter's source language. Japanese (or unknown) gets
+    manga-ocr first; Korean and Chinese get RapidOCR; with no language given the stage
+    starts with manga-ocr and switches by the script it sees."""
+    if source in (None, "ja"):
+        found: list[Any] = [MangaOcr.load(device=device)]
+        if source is None:
+            found.append(RapidOcr.load("ko"))
+        return found
+    if source in RapidOcr.LANGS:
+        return [RapidOcr.load(source)]
+    raise ValueError(f"no OCR for source language {source!r}")

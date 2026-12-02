@@ -26,14 +26,14 @@ def _heavy(models_dir: str, cpu: bool):
     from mangatr.compare import variants
     from mangatr.detect import Detector
     from mangatr.ocr import OcrStage
-    from mangatr.ocr_models import MangaOcr
+    from mangatr.ocr_models import build_recognizers
     from mangatr.runtime import open_session
 
     models = Path(models_dir)
     chosen, _ = variants(models, cpu=cpu)
     cheap, tier = chosen["cheap+aot" if "cheap+aot" in chosen else "opencv"]
     detector = Detector(open_session(str(models / "detector.onnx"), prefer_gpu=not cpu))
-    ocr = OcrStage([MangaOcr.load(device="cpu" if cpu else None)])
+    ocr = OcrStage(build_recognizers(None, "cpu" if cpu else None))
     return detector, ocr, cheap, tier
 
 

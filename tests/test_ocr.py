@@ -172,3 +172,41 @@ def test_a_confidence_failure_keeps_the_reading_with_a_neutral_value():
         warnings.simplefilter("always")
         assert ocr._confidences(out, 3) == [0.5, 0.5, 0.5]
     assert "size mismatch" in str(caught[0].message)
+
+
+class _Out:
+    def __init__(self, txts, scores):
+        self.txts, self.scores = txts, scores
+
+
+def test_rapidocr_joins_lines_and_averages_scores():
+    from mangatr.ocr_models import RapidOcr
+
+    seen = []
+
+    def engine(image):
+        seen.append(image.shape)
+        return _Out(("네 아빠가", " 있다니까,"), (0.9, 0.7))
+
+    reading = RapidOcr(engine).read([np.full((40, 100, 3), 255, np.uint8)])[0]
+    assert reading.text == "네 아빠가 있다니까,"
+    assert abs(reading.confidence - 0.8) < 1e-9
+    assert seen[0][0] > 40  # padded and enlarged before reading
+
+
+def test_rapidocr_reads_nothing_as_empty_and_keeps_the_count():
+    from mangatr.ocr_models import RapidOcr
+
+    rec = RapidOcr(lambda image: _Out(None, None))
+    readings = rec.read([np.full((40, 100, 3), 255, np.uint8), np.zeros((0, 0, 3), np.uint8)])
+    assert [r.text for r in readings] == ["", ""]
+    assert rec.languages == frozenset({"ko"})
+
+
+def test_rapidocr_refuses_a_language_it_does_not_have():
+    import pytest
+
+    from mangatr.ocr_models import RapidOcr
+
+    with pytest.raises(ValueError):
+        RapidOcr.load("fr")

@@ -227,6 +227,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="read each block (Japanese, manga-ocr) and drop boxes that are not lettering",
     )
+    parser.add_argument("--from", dest="source", default=None, help="source language (ja, ko, zh)")
     args = parser.parse_args(argv)
 
     models_dir, out_dir = Path(args.models_dir), Path(args.out)
@@ -241,9 +242,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         pages = pages[: args.limit]
     ocr = None
     if args.ocr:
-        from .ocr_models import MangaOcr
+        from .ocr_models import build_recognizers
 
-        ocr = OcrStage([MangaOcr.load(device="cpu" if args.cpu else None)])
+        ocr = OcrStage(
+            build_recognizers(args.source, "cpu" if args.cpu else None),
+            source_lang=args.source,
+        )
     timings = {page.name: run_page(page, detector, chosen, out_dir, print, ocr) for page in pages}
     timings["_models"] = infos
     (out_dir / "timings.json").write_text(json.dumps(timings, indent=2), encoding="utf-8")
